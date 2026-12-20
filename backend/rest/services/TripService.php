@@ -13,14 +13,28 @@ class TripService extends BaseService
         $this->userDao = new UserDao();
     }
 
-    protected function validatePayload($payload, $creating, $existing = null)
+    protected function validatePayload($payload, $creating, $existing = null, $actor = null)
     {
+        $actor = $this->validatedActor($actor);
+        $required = ['name', 'destination', 'start_date', 'end_date'];
+        if ($creating && $this->isAdmin($actor)) {
+            $required[] = 'user_id';
+        }
+
         $payload = $this->assertFields(
             $payload,
             ['user_id', 'name', 'destination', 'start_date', 'end_date', 'budget', 'currency', 'description'],
-            ['user_id', 'name', 'destination', 'start_date', 'end_date'],
+            $required,
             $creating
         );
+
+        if (!$this->isAdmin($actor)) {
+            if ($creating) {
+                $payload['user_id'] = $actor['id'];
+            } elseif (array_key_exists('user_id', $payload)) {
+                throw new InvalidArgumentException('user_id cannot be changed.');
+            }
+        }
 
         if (array_key_exists('user_id', $payload)) {
             $payload['user_id'] = $this->positiveInteger($payload['user_id'], 'user_id');

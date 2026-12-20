@@ -1,49 +1,329 @@
+"use strict";
+
+const API_BASE_PATH = "http://localhost:8000";
+const TOKEN_STORAGE_KEY = "tripmate_access_token";
+const USER_STORAGE_KEY = "tripmate_user";
+const TRIP_STORAGE_KEY = "tripmate_selected_trip_id";
+const PROTECTED_VIEWS = ["dashboard", "trip-details", "expenses", "packing-list", "admin"];
+
+let accessToken = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+let currentUser = readStoredUser();
 let trips = [];
 let currentTrip = null;
 let activities = [];
-let editingTrip = null;
+let destinations = [];
 let expenses = [];
 let packingItems = [];
+let users = [];
+let pendingAuthNotice = "";
+let pendingPageNotice = "";
+let editingActivityId = null;
+let editingDestinationId = null;
+let editingExpenseId = null;
+let editingPackingItemId = null;
 
-// Load a page into the app without refreshing the browser
-async function loadView(viewName) {
-    const app = document.getElementById("app");
+function readStoredUser() {
+    const storedUser = sessionStorage.getItem(USER_STORAGE_KEY);
+
+    if (!storedUser) {
+        return null;
+    }
 
     try {
-        const response = await fetch(`views/${viewName}.html`);
-
-        if (!response.ok) {
-            throw new Error("Page could not be loaded");
-        }
-
-        const html = await response.text();
-        app.innerHTML = html;
-        document.body.classList.toggle("no-login-scroll", viewName === "login");
-
-        // Set up the functionality for the page we loaded
-        
-        if (viewName === "login") {
-            initAuth();
-        } else if (viewName === "dashboard") {
-            initDashboard();
-        } else if (viewName === "trip-details") {
-            initTripDetails();
-        } else if (viewName === "expenses") {
-            initExpenses();
-        } else if (viewName === "packing-list") {
-            initPackingList();
-        }
-
-
-        initLogout();
+        return JSON.parse(storedUser);
     } catch (error) {
-        app.innerHTML = "<p>Sorry, something went wrong loading TripMate.</p>";
-        console.error(error);
+        sessionStorage.removeItem(USER_STORAGE_KEY);
+        return null;
     }
 }
 
-// Navigate to another page
-function navigateTo(viewName) {
+function saveSession(token, user) {
+    accessToken = token;
+    currentUser = user;
+    sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    sessionStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+}
+
+function clearSession() {
+    accessToken = null;
+    currentUser = null;
+    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    sessionStorage.removeItem(USER_STORAGE_KEY);
+    sessionStorage.removeItem(TRIP_STORAGE_KEY);
+}
+
+function expireSession() {
+    clearSession();
+    pendingAuthNotice = "Your session has expired. Please sign in again.";
+
+    if (location.hash === "#login") {
+        loadView("login");
+    } else {
+        location.hash = "login";
+    }
+}
+
+async function apiRequest(path, options) {
+    const requestOptions = options || {};
+    const headers = {
+        Accept: "application/json"
+    };
+
+    if (requestOptions.body !== undefined) {
+        headers["Content-Type"] = "application/json";
+    }
+
+    if (requestOptions.authRequired !== false && accessToken) {
+        headers.Authorization = "Bearer " + accessToken;
+    }
+
+    let response;
+    try {
+        response = await fetch(API_BASE_PATH + path, {
+            method: requestOptions.method || "GET",
+            headers: headers,
+            body: requestOptions.body === undefined
+                ? undefined
+                : JSON.stringify(requestOptions.body)
+        });
+    } catch (error) {
+        throw new Error("Unable to reach TripMate. Check the API server and /api proxy.");
+    }
+
+    let result = {};
+    const responseText = await response.text();
+    if (responseText) {
+        try {
+            result = JSON.parse(responseText);
+        } catch (error) {
+            throw new Error("The server returned an invalid response.");
+        }
+    }
+
+    if (response.status === 401 && requestOptions.authRequired !== false) {
+        if (accessToken) {
+            expireSession();
+        }
+        throw new Error("Authentication is required.");
+    }
+
+    if (response.status === 403) {
+        throw new Error("Access denied. You do not have permission to perform this action.");
+    }
+
+    if (!response.ok) {
+        throw new Error(result.error || "The request could not be completed.");
+    }
+
+    return Object.prototype.hasOwnProperty.call(result, "data")
+        ? result.data
+        : result;
+}
+
+function showNotice(message, isError) {
+    const app = document.getElementById("app");
+    if (!app) {
+        return;
+    }
+
+    let notice = document.getElementById("app-notice");
+    if (!notice) {
+        notice = document.createElement("p");
+        notice.id = "app-notice";
+        notice.className = "app-notice";
+        notice.setAttribute("role", isError ? "alert" : "status");
+        app.prepend(notice);
+    }
+
+    notice.classList.toggle("is-error", Boolean(isError));
+    notice.setAttribute("role", isError ? "alert" : "status");
+    notice.textContent = message;
+}
+
+function clearNotice() {
+    const notice = document.getElementById("app-notice");
+    if (notice) {
+        notice.remove();
+    }
+}
+
+function showActionError(error) {
+    showNotice(error.message || "The request could not be completed.", true);
+}
+
+function runAction(action) {
+    action().catch(showActionError);
+}
+
+function byId(id) {
+    return document.getElementById(id);
+}
+
+function addText(parent, tagName, text, className) {
+    const element = document.createElement(tagName);
+    element.textContent = text === null || text === undefined ? "" : String(text);
+    if (className) {
+        element.className = className;
+    }
+    parent.appendChild(element);
+    return element;
+}
+
+function makeButton(text, handler, className) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = text;
+    if (className) {
+        button.className = className;
+    }
+    button.addEventListener("click", handler);
+    return button;
+}
+
+function isAdmin() {
+    return Boolean(currentUser && currentUser.role === "admin");
+}
+
+function normalizeId(value) {
+    return Number(value);
+}
+
+function formatDate(value) {
+    if (!value) {
+        return "";
+    }
+
+    return String(value).slice(0, 10);
+}
+
+function formatMoney(value) {
+    const amount = Number(value);
+    return Number.isFinite(amount) ? amount.toFixed(2) : "0.00";
+}
+
+function fillSelect(select, records, placeholder, labelForRecord) {
+    select.replaceChildren();
+    const firstOption = document.createElement("option");
+    firstOption.value = "";
+    firstOption.textContent = placeholder;
+    select.appendChild(firstOption);
+
+    records.forEach(function (record) {
+        const option = document.createElement("option");
+        option.value = record.id;
+        option.textContent = labelForRecord(record);
+        select.appendChild(option);
+    });
+}
+
+function selectStoredValue(select, value) {
+    if (value === undefined || value === null || value === "") {
+        return;
+    }
+
+    const storedValue = String(value);
+    const exists = Array.prototype.some.call(select.options, function (option) {
+        return option.value === storedValue;
+    });
+    if (!exists) {
+        const option = document.createElement("option");
+        option.value = storedValue;
+        option.textContent = storedValue;
+        select.appendChild(option);
+    }
+    select.value = storedValue;
+}
+
+function addAdminOwners(select, selectedValue) {
+    if (!select) {
+        return;
+    }
+
+    fillSelect(select, users, "Select a user", function (user) {
+        return user.name + " (" + user.email + ")";
+    });
+
+    if (selectedValue !== undefined && selectedValue !== null) {
+        select.value = String(selectedValue);
+    }
+}
+
+function syncRoleNavigation() {
+    document.querySelectorAll("#admin-nav").forEach(function (link) {
+        link.hidden = !isAdmin();
+    });
+}
+
+function initSharedNavigation() {
+    syncRoleNavigation();
+
+    const logoutButton = byId("logout-button");
+    if (logoutButton) {
+        logoutButton.addEventListener("click", function () {
+            clearSession();
+            currentTrip = null;
+            pendingAuthNotice = "";
+            navigateTo("login");
+        });
+    }
+}
+
+async function loadView(viewName) {
+    const app = byId("app");
+    clearNotice();
+
+    if (PROTECTED_VIEWS.indexOf(viewName) !== -1 && !accessToken) {
+        pendingAuthNotice = "Please sign in to continue.";
+        navigateTo("login");
+        return;
+    }
+
+    if (viewName === "admin" && !isAdmin()) {
+        pendingPageNotice = "Access denied. Administrator access is required.";
+        navigateTo("dashboard");
+        return;
+    }
+
+    try {
+        const response = await fetch("views/" + encodeURIComponent(viewName) + ".html");
+        if (!response.ok) {
+            throw new Error("Page could not be loaded.");
+        }
+
+        app.innerHTML = await response.text();
+        document.body.classList.toggle("no-login-scroll", viewName === "login");
+        initSharedNavigation();
+
+        if (viewName === "login") {
+            initAuth();
+        } else if (viewName === "dashboard") {
+            await initDashboard();
+        } else if (viewName === "trip-details") {
+            await initTripDetails();
+        } else if (viewName === "expenses") {
+            await initExpenses();
+        } else if (viewName === "packing-list") {
+            await initPackingList();
+        } else if (viewName === "admin") {
+            await initAdmin();
+        }
+        if (pendingPageNotice) {
+            showNotice(pendingPageNotice, true);
+            pendingPageNotice = "";
+        }
+    } catch (error) {
+        if (error.message !== "Authentication is required.") {
+            showNotice(error.message || "Sorry, something went wrong loading TripMate.", true);
+            console.error(error);
+        }
+    }
+}
+
+function navigateTo(viewName, selectedTripId) {
+    if (selectedTripId !== undefined && selectedTripId !== null) {
+        sessionStorage.setItem(TRIP_STORAGE_KEY, String(selectedTripId));
+    }
+
     if (location.hash === "#" + viewName) {
         loadView(viewName);
     } else {
@@ -51,755 +331,1004 @@ function navigateTo(viewName) {
     }
 }
 
-// Load the page whenever the URL hash changes
 window.addEventListener("hashchange", function () {
     const viewName = location.hash.substring(1);
-
     if (viewName) {
         loadView(viewName);
+    } else {
+        navigateTo(accessToken ? "dashboard" : "login");
     }
 });
 
-// LOGIN AND REGISTRATION
+// Authentication
 
 function initAuth() {
-    const authForm = document.getElementById("auth-form");
-
-    if (!authForm) {
-        return;
-    }
-
-    const loginTab = document.getElementById("login-tab");
-    const registerTab = document.getElementById("register-tab");
-    const nameField = document.getElementById("name-field");
-    const nameInput = document.getElementById("name");
-    const passwordInput = document.getElementById("password");
+    const authForm = byId("auth-form");
+    const loginTab = byId("login-tab");
+    const registerTab = byId("register-tab");
+    const nameField = byId("name-field");
+    const nameInput = byId("name");
+    const passwordInput = byId("password");
     const submitButton = authForm.querySelector('button[type="submit"]');
-    const switchAuthButton = document.getElementById("switch-auth");
-    const authMessage = document.getElementById("auth-message");
-
+    const switchAuthButton = byId("switch-auth");
+    const authMessage = byId("auth-message");
     let isRegistering = false;
 
     function setAuthMode(registering) {
         isRegistering = registering;
-
         loginTab.classList.toggle("active", !registering);
         registerTab.classList.toggle("active", registering);
-
         nameField.hidden = !registering;
         nameInput.required = registering;
-
-        passwordInput.autocomplete = registering
-            ? "new-password"
-            : "current-password";
-
-        submitButton.textContent = registering
-            ? "Create account"
-            : "Log in";
-
-        switchAuthButton.textContent = registering
-            ? "Log in instead"
-            : "Create an account";
-
+        passwordInput.autocomplete = registering ? "new-password" : "current-password";
+        submitButton.textContent = registering ? "Create account" : "Log in";
+        switchAuthButton.textContent = registering ? "Log in instead" : "Create an account";
         authMessage.textContent = "";
     }
 
     loginTab.addEventListener("click", function () {
         setAuthMode(false);
     });
-
     registerTab.addEventListener("click", function () {
         setAuthMode(true);
     });
-
     switchAuthButton.addEventListener("click", function () {
         setAuthMode(!isRegistering);
     });
 
-    authForm.addEventListener("submit", function (event) {
+    authForm.addEventListener("submit", async function (event) {
         event.preventDefault();
+        submitButton.disabled = true;
+        authMessage.textContent = "";
 
-        // This is a demo until we connect the PHP backend
-        authMessage.textContent = "Welcome to TripMate!";
+        const payload = {
+            email: byId("email").value.trim(),
+            password: passwordInput.value
+        };
 
-        navigateTo("dashboard");
+        try {
+            if (isRegistering) {
+                payload.name = nameInput.value.trim();
+                await apiRequest("/users", {
+                    method: "POST",
+                    body: payload,
+                    authRequired: false
+                });
+                setAuthMode(false);
+                authMessage.textContent = "Your account was created. Log in to continue.";
+                authForm.reset();
+            } else {
+                const result = await apiRequest("/auth/login", {
+                    method: "POST",
+                    body: payload,
+                    authRequired: false
+                });
+                if (!result.access_token || !result.user) {
+                    throw new Error("The server did not return a valid sign-in session.");
+                }
+
+                saveSession(result.access_token, result.user);
+                navigateTo("dashboard");
+            }
+        } catch (error) {
+            authMessage.textContent = error.message || "Unable to authenticate.";
+        } finally {
+            submitButton.disabled = false;
+        }
     });
 
     setAuthMode(false);
+    if (pendingAuthNotice) {
+        authMessage.textContent = pendingAuthNotice;
+        pendingAuthNotice = "";
+    }
 }
 
-// DASHBOARD AND TRIPS
+// Trips
 
-function initDashboard() {
-    const createTripButton = document.getElementById("create-trip-btn");
-    const emptyCreateButton = document.getElementById("empty-create-trip-btn");
-    const tripDialog = document.getElementById("trip-dialog");
-    const cancelTripButton = document.getElementById("cancel-trip-btn");
-    const tripForm = document.getElementById("trip-form");
+async function loadTrips() {
+    const result = await apiRequest("/trips");
+    trips = Array.isArray(result) ? result : [];
+    return trips;
+}
 
-    // Show the create-trip form
-    if (createTripButton && tripDialog) {
-        createTripButton.addEventListener("click", function () {
-            tripDialog.showModal();
-        });
+async function loadAdminUsers() {
+    if (!isAdmin()) {
+        users = [];
+        return users;
     }
 
-    if (emptyCreateButton && tripDialog) {
-        emptyCreateButton.addEventListener("click", function () {
-            tripDialog.showModal();
-        });
+    const result = await apiRequest("/users");
+    users = Array.isArray(result) ? result : [];
+    return users;
+}
+
+async function initDashboard() {
+    const tripDialog = byId("trip-dialog");
+    const tripForm = byId("trip-form");
+    const ownerField = byId("trip-owner-field");
+    const ownerSelect = byId("trip-owner");
+
+    if (isAdmin()) {
+        ownerField.hidden = false;
+        ownerSelect.required = true;
     }
 
-    // Close the form
-    if (cancelTripButton && tripDialog) {
-        cancelTripButton.addEventListener("click", function () {
-            tripDialog.close();
-        });
-    }
+    byId("create-trip-btn").addEventListener("click", function () {
+        tripDialog.showModal();
+    });
+    byId("empty-create-trip-btn").addEventListener("click", function () {
+        tripDialog.showModal();
+    });
+    byId("cancel-trip-btn").addEventListener("click", function () {
+        tripDialog.close();
+    });
 
-    // Save a new trip in the trips array
-    if (tripForm) {
-        tripForm.addEventListener("submit", function (event) {
-            event.preventDefault();
+    tripForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const startDate = byId("start-date").value;
+        const endDate = byId("end-date").value;
+        if (endDate < startDate) {
+            showNotice("The end date cannot be before the start date.", true);
+            return;
+        }
 
-            const tripName = document.getElementById("trip-name").value.trim();
-            const destination = document.getElementById("destination").value.trim();
-            const startDate = document.getElementById("start-date").value;
-            const endDate = document.getElementById("end-date").value;
-            const budget = Number(document.getElementById("trip-budget").value);
-            const currency = document.getElementById("trip-currency").value;
-            const description = document.getElementById("trip-description").value.trim();
+        const payload = {
+            name: byId("trip-name").value.trim(),
+            destination: byId("destination").value.trim(),
+            start_date: startDate,
+            end_date: endDate,
+            budget: Number(byId("trip-budget").value),
+            currency: byId("trip-currency").value,
+            description: byId("trip-description").value.trim()
+        };
 
-            if (endDate < startDate) {
-                alert("The end date cannot be before the start date.");
-                return;
-            }
+        if (isAdmin()) {
+            payload.user_id = Number(ownerSelect.value);
+        }
 
-            if (budget < 0 || !Number.isFinite(budget)) {
-                alert("Please enter a valid trip budget.");
-                return;
-            }
-
-            const trip = {
-                id: trips.length + 1,
-                name: tripName,
-                destination: destination,
-                startDate: startDate,
-                endDate: endDate,
-                budget: budget,
-                currency: currency,
-                description: description
-            };
-
-            trips.push(trip);
-
+        try {
+            await apiRequest("/trips", { method: "POST", body: payload });
             tripForm.reset();
             tripDialog.close();
-
+            await loadTrips();
             displayTrips();
-        });
-    }
+            showNotice("Trip created.", false);
+        } catch (error) {
+            showActionError(error);
+        }
+    });
 
+    await Promise.all([loadTrips(), isAdmin() ? loadAdminUsers() : Promise.resolve()]);
+    addAdminOwners(ownerSelect);
     displayTrips();
 }
 
-// Display the trips on the dashboard
-
 function displayTrips() {
-    const tripList = document.getElementById("trips-list");
-    const emptyState = document.getElementById("empty-state");
-
+    const tripList = byId("trips-list");
+    const emptyState = byId("empty-state");
     if (!tripList || !emptyState) {
         return;
     }
 
-    tripList.innerHTML = "";
+    tripList.replaceChildren();
+    emptyState.hidden = trips.length > 0;
 
-    if (trips.length === 0) {
-        emptyState.hidden = false;
-        return;
-    }
+    trips.forEach(function (trip) {
+        const card = document.createElement("article");
+        card.className = "trip-card";
+        addText(card, "h3", trip.name);
+        addText(card, "p", trip.destination, "trip-destination");
+        addText(card, "p", formatDate(trip.start_date) + " – " + formatDate(trip.end_date));
+        if (trip.budget !== undefined && trip.budget !== null) {
+            addText(card, "p", "Budget: " + formatMoney(trip.budget) + " " + (trip.currency || ""));
+        }
 
-    emptyState.hidden = true;
+        if (isAdmin()) {
+            const owner = users.find(function (user) {
+                return normalizeId(user.id) === normalizeId(trip.user_id);
+            });
+            if (owner) {
+                addText(card, "p", "Owner: " + owner.name);
+            }
+        }
 
-    for (let i = 0; i < trips.length; i++) {
-        const trip = trips[i];
-
-        const tripCard = document.createElement("div");
-        tripCard.className = "trip-card";
-
-        const tripTitle = document.createElement("h3");
-        tripTitle.textContent = trip.name;
-
-        const tripDestination = document.createElement("p");
-        tripDestination.textContent = trip.destination;
-
-        const tripDates = document.createElement("p");
-        tripDates.textContent = trip.startDate + " – " + trip.endDate;
-
-        const detailsButton = document.createElement("button");
-        detailsButton.type = "button";
-        detailsButton.textContent = "View trip";
-
-        detailsButton.addEventListener("click", function () {
+        card.appendChild(makeButton("View trip", function () {
             currentTrip = trip;
-            navigateTo("trip-details");
-        });
-
-        tripCard.appendChild(tripTitle);
-        tripCard.appendChild(tripDestination);
-        tripCard.appendChild(tripDates);
-        tripCard.appendChild(detailsButton);
-
-        tripList.appendChild(tripCard);
-    }
+            navigateTo("trip-details", trip.id);
+        }, "primary-button"));
+        tripList.appendChild(card);
+    });
 }
 
+// Trip details, destinations, itinerary and weather
 
-// TRIP DETAILS
-
-
-function initTripDetails() {
-    if (!currentTrip) {
+async function initTripDetails() {
+    const tripId = currentTrip
+        ? currentTrip.id
+        : sessionStorage.getItem(TRIP_STORAGE_KEY);
+    if (!tripId) {
         navigateTo("dashboard");
         return;
     }
 
-    document.getElementById("trip-name").textContent = currentTrip.name;
-    document.getElementById("trip-destination").textContent = currentTrip.destination;
-    document.getElementById("trip-start-date").textContent = currentTrip.startDate;
-    document.getElementById("trip-end-date").textContent = currentTrip.endDate;
+    const requests = [
+        apiRequest("/trips/" + encodeURIComponent(tripId)),
+        apiRequest("/activities"),
+        apiRequest("/destinations")
+    ];
+    if (isAdmin()) {
+        requests.push(loadAdminUsers());
+    }
 
-    
-    const editButton = document.getElementById("edit-trip-button");
-    const editDialog = document.getElementById("edit-trip-dialog");
-    const editForm = document.getElementById("edit-trip-form");
-    const cancelEditButton = document.getElementById("cancel-edit-trip");
+    const results = await Promise.all(requests);
+    currentTrip = results[0];
+    activities = Array.isArray(results[1]) ? results[1] : [];
+    destinations = Array.isArray(results[2]) ? results[2] : [];
 
-    editButton.addEventListener("click", function () {
-        document.getElementById("edit-trip-name").value = currentTrip.name;
-        document.getElementById("edit-destination").value = currentTrip.destination;
-        document.getElementById("edit-start-date").value = currentTrip.startDate;
-        document.getElementById("edit-end-date").value = currentTrip.endDate;
+    byId("trip-name").textContent = currentTrip.name;
+    byId("trip-destination").textContent = currentTrip.destination;
+    byId("trip-start-date").textContent = formatDate(currentTrip.start_date);
+    byId("trip-end-date").textContent = formatDate(currentTrip.end_date);
+    byId("trip-description").textContent = currentTrip.description || "";
 
-        editDialog.showModal();
-    });
+    if (isAdmin()) {
+        byId("edit-trip-owner-field").hidden = false;
+        byId("edit-trip-owner").required = true;
+        addAdminOwners(byId("edit-trip-owner"), currentTrip.user_id);
+    }
 
-    cancelEditButton.addEventListener("click", function () {
-        editDialog.close();
-    });
-
-    editForm.addEventListener("submit", function (event) {
-        event.preventDefault();
-
-        const startDate = document.getElementById("edit-start-date").value;
-        const endDate = document.getElementById("edit-end-date").value;
-
-        if (endDate < startDate) {
-            alert("The end date cannot be before the start date.");
-            return;
-        }
-
-        currentTrip.name = document.getElementById("edit-trip-name").value.trim();
-        currentTrip.destination = document.getElementById("edit-destination").value.trim();
-        currentTrip.startDate = startDate;
-        currentTrip.endDate = endDate;
-
-        editDialog.close();
-
-        document.getElementById("trip-name").textContent = currentTrip.name;
-        document.getElementById("trip-destination").textContent = currentTrip.destination;
-        document.getElementById("trip-start-date").textContent = currentTrip.startDate;
-        document.getElementById("trip-end-date").textContent = currentTrip.endDate;
-    });
-
-    
-    const deleteButton = document.getElementById("delete-trip-button");
-
-    deleteButton.addEventListener("click", function () {
-        const confirmDelete = confirm(
-            "Are you sure you want to delete this trip?"
-        );
-
-        if (confirmDelete) {
-            for (let i = 0; i < trips.length; i++) {
-                if (trips[i].id === currentTrip.id) {
-                    trips.splice(i, 1);
-                    break;
-                }
-            }
-
-            activities = activities.filter(function (activity) {
-                return activity.tripId !== currentTrip.id;
-            });
-
-            currentTrip = null;
-            navigateTo("dashboard");
-        }
-    });
-
-
-    const addButton = document.getElementById("add-activity-button");
-    const activityDialog = document.getElementById("activity-dialog");
-    const cancelButton = document.getElementById("cancel-activity-button");
-    const activityForm = document.getElementById("activity-form");
-
-    addButton.addEventListener("click", function () {
-        activityDialog.showModal();
-    });
-
-    cancelButton.addEventListener("click", function () {
-        activityDialog.close();
-    });
-
-    activityForm.addEventListener("submit", function (event) {
-        event.preventDefault();
-
-        const activity = {
-            id: activities.length + 1,
-            tripId: currentTrip.id,
-            title: document.getElementById("activity-title").value,
-            date: document.getElementById("activity-date").value,
-            time: document.getElementById("activity-time").value,
-            location: document.getElementById("activity-location").value,
-            notes: document.getElementById("activity-notes").value
-        };
-
-        activities.push(activity);
-
-        activityForm.reset();
-        activityDialog.close();
-
-        displayActivities();
-    });
-
+    initTripEdit();
+    initDestinations();
+    initActivities();
+    displayDestinations();
     displayActivities();
+    loadWeather(currentTrip.destination);
 }
 
+function initTripEdit() {
+    const dialog = byId("edit-trip-dialog");
+    const form = byId("edit-trip-form");
 
-function displayActivities() {
-    const itineraryList = document.getElementById("itinerary-list");
-    const emptyItinerary = document.getElementById("empty-itinerary");
-
-    if (!itineraryList || !emptyItinerary) {
-        return;
-    }
-
-    itineraryList.innerHTML = "";
-
-    const tripActivities = [];
-
-    for (let i = 0; i < activities.length; i++) {
-        if (activities[i].tripId === currentTrip.id) {
-            tripActivities.push(activities[i]);
+    byId("edit-trip-button").addEventListener("click", function () {
+        byId("edit-trip-name").value = currentTrip.name;
+        byId("edit-destination").value = currentTrip.destination;
+        byId("edit-start-date").value = formatDate(currentTrip.start_date);
+        byId("edit-end-date").value = formatDate(currentTrip.end_date);
+        byId("edit-trip-budget").value = currentTrip.budget || 0;
+        selectStoredValue(byId("edit-trip-currency"), currentTrip.currency || "BAM");
+        byId("edit-trip-description").value = currentTrip.description || "";
+        if (isAdmin()) {
+            addAdminOwners(byId("edit-trip-owner"), currentTrip.user_id);
         }
-    }
-
-    if (tripActivities.length === 0) {
-        emptyItinerary.hidden = false;
-        return;
-    }
-
-    emptyItinerary.hidden = true;
-
-    for (let i = 0; i < tripActivities.length; i++) {
-        const activity = tripActivities[i];
-
-        const card = document.createElement("div");
-        card.className = "activity-card";
-
-        const title = document.createElement("h3");
-        title.textContent = activity.title;
-
-        const date = document.createElement("p");
-        date.textContent = "Date: " + activity.date;
-
-        card.appendChild(title);
-        card.appendChild(date);
-
-        if (activity.time) {
-            const time = document.createElement("p");
-            time.textContent = "Time: " + activity.time;
-            card.appendChild(time);
-        }
-
-        if (activity.location) {
-            const location = document.createElement("p");
-            location.textContent = "Location: " + activity.location;
-            card.appendChild(location);
-        }
-
-        if (activity.notes) {
-            const notes = document.createElement("p");
-            notes.textContent = activity.notes;
-            card.appendChild(notes);
-        }
-
-        itineraryList.appendChild(card);
-    }
-}
-
-
-// LOG OUT
-
-function initLogout() {
-    const logoutButton = document.getElementById("logout-button");
-
-    if (logoutButton) {
-        logoutButton.addEventListener("click", function () {
-            navigateTo("login");
-        });
-    }
-}
-
-
-function initExpenses() {
-    const addButton = document.getElementById("add-expense-button");
-    const dialog = document.getElementById("expense-dialog");
-    const cancelButton = document.getElementById("cancel-expense-button");
-    const form = document.getElementById("expense-form");
-    const tripSelect = document.getElementById("expense-trip");
-    const tripFilter = document.getElementById("expense-trip-filter");
-
-    // Fill both dropdowns with the trips the user created
-    tripSelect.innerHTML = '<option value="">Select a trip</option>';
-    tripFilter.innerHTML = '<option value="">All trips</option>';
-
-    for (let i = 0; i < trips.length; i++) {
-        const tripOption = document.createElement("option");
-        tripOption.value = trips[i].id;
-        tripOption.textContent = trips[i].name;
-        tripSelect.appendChild(tripOption);
-
-        const filterOption = document.createElement("option");
-        filterOption.value = trips[i].id;
-        filterOption.textContent = trips[i].name;
-        tripFilter.appendChild(filterOption);
-    }
-
-    addButton.addEventListener("click", function () {
-        if (trips.length === 0) {
-            alert("Please create a trip before adding an expense.");
-            return;
-        }
-
         dialog.showModal();
     });
 
-    cancelButton.addEventListener("click", function () {
+    byId("cancel-edit-trip").addEventListener("click", function () {
         dialog.close();
     });
 
-    form.addEventListener("submit", function (event) {
+    form.addEventListener("submit", async function (event) {
         event.preventDefault();
-
-        const amount = Number(document.getElementById("expense-amount").value);
-
-        if (amount <= 0) {
-            alert("Please enter an amount greater than zero.");
+        const startDate = byId("edit-start-date").value;
+        const endDate = byId("edit-end-date").value;
+        if (endDate < startDate) {
+            showNotice("The end date cannot be before the start date.", true);
             return;
         }
 
-        const expense = {
-            id: expenses.length + 1,
-            tripId: Number(tripSelect.value),
-            title: document.getElementById("expense-title").value.trim(),
-            amount: amount,
-            currency: document.getElementById("expense-currency").value,
-            category: document.getElementById("expense-category").value,
-            date: document.getElementById("expense-date").value,
-            notes: document.getElementById("expense-notes").value.trim()
+        const payload = {
+            name: byId("edit-trip-name").value.trim(),
+            destination: byId("edit-destination").value.trim(),
+            start_date: startDate,
+            end_date: endDate,
+            budget: Number(byId("edit-trip-budget").value),
+            currency: byId("edit-trip-currency").value,
+            description: byId("edit-trip-description").value.trim()
         };
+        if (isAdmin()) {
+            payload.user_id = Number(byId("edit-trip-owner").value);
+        }
 
-        expenses.push(expense);
-
-        form.reset();
-        dialog.close();
-
-        displayExpenses();
+        try {
+            currentTrip = await apiRequest("/trips/" + currentTrip.id, {
+                method: "PATCH",
+                body: payload
+            });
+            dialog.close();
+            byId("trip-name").textContent = currentTrip.name;
+            byId("trip-destination").textContent = currentTrip.destination;
+            byId("trip-start-date").textContent = formatDate(currentTrip.start_date);
+            byId("trip-end-date").textContent = formatDate(currentTrip.end_date);
+            byId("trip-description").textContent = currentTrip.description || "";
+            loadWeather(currentTrip.destination);
+            showNotice("Trip updated.", false);
+        } catch (error) {
+            showActionError(error);
+        }
     });
 
-    tripFilter.addEventListener("change", function () {
-        displayExpenses();
+    byId("delete-trip-button").addEventListener("click", async function () {
+        if (!window.confirm("Are you sure you want to delete this trip?")) {
+            return;
+        }
+        try {
+            await apiRequest("/trips/" + currentTrip.id, { method: "DELETE" });
+            currentTrip = null;
+            sessionStorage.removeItem(TRIP_STORAGE_KEY);
+            navigateTo("dashboard");
+        } catch (error) {
+            showActionError(error);
+        }
+    });
+}
+
+function initDestinations() {
+    const dialog = byId("destination-dialog");
+    const form = byId("destination-form");
+
+    byId("add-destination-button").addEventListener("click", function () {
+        editingDestinationId = null;
+        form.reset();
+        byId("destination-dialog-title").textContent = "Add a destination";
+        dialog.showModal();
+    });
+    byId("cancel-destination-button").addEventListener("click", function () {
+        dialog.close();
+    });
+
+    form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const payload = {
+            name: byId("destination-name").value.trim(),
+            country: byId("destination-country").value.trim() || null
+        };
+
+        try {
+            if (editingDestinationId === null) {
+                payload.trip_id = normalizeId(currentTrip.id);
+                await apiRequest("/destinations", { method: "POST", body: payload });
+            } else {
+                await apiRequest("/destinations/" + editingDestinationId, {
+                    method: "PATCH",
+                    body: payload
+                });
+            }
+            destinations = await apiRequest("/destinations");
+            destinations = Array.isArray(destinations) ? destinations : [];
+            dialog.close();
+            displayDestinations();
+            populateActivityDestinations();
+            showNotice("Destination saved.", false);
+        } catch (error) {
+            showActionError(error);
+        }
+    });
+}
+
+function displayDestinations() {
+    const list = byId("destinations-list");
+    const emptyState = byId("empty-destinations");
+    if (!list || !emptyState) {
+        return;
+    }
+
+    list.replaceChildren();
+    const tripDestinations = destinations.filter(function (destination) {
+        return normalizeId(destination.trip_id) === normalizeId(currentTrip.id);
+    });
+    emptyState.hidden = tripDestinations.length > 0;
+
+    tripDestinations.forEach(function (destination) {
+        const card = document.createElement("article");
+        card.className = "destination-card";
+        const details = document.createElement("div");
+        addText(details, "h3", destination.name);
+        if (destination.country) {
+            addText(details, "p", destination.country);
+        }
+        card.appendChild(details);
+
+        const actions = document.createElement("div");
+        actions.className = "resource-actions";
+        actions.appendChild(makeButton("Edit", function () {
+            editingDestinationId = destination.id;
+            byId("destination-name").value = destination.name;
+            byId("destination-country").value = destination.country || "";
+            byId("destination-dialog-title").textContent = "Edit destination";
+            byId("destination-dialog").showModal();
+        }));
+        actions.appendChild(makeButton("Delete", function () {
+            runAction(async function () {
+                if (!window.confirm("Delete this destination?")) {
+                    return;
+                }
+                await apiRequest("/destinations/" + destination.id, { method: "DELETE" });
+                destinations = destinations.filter(function (item) {
+                    return normalizeId(item.id) !== normalizeId(destination.id);
+                });
+                displayDestinations();
+                populateActivityDestinations();
+            });
+        }));
+        card.appendChild(actions);
+        list.appendChild(card);
+    });
+}
+
+function populateActivityDestinations(selectedId) {
+    const select = byId("activity-destination");
+    if (!select) {
+        return;
+    }
+    const tripDestinations = destinations.filter(function (destination) {
+        return normalizeId(destination.trip_id) === normalizeId(currentTrip.id);
+    });
+    fillSelect(select, tripDestinations, "No specific destination", function (destination) {
+        return destination.name + (destination.country ? ", " + destination.country : "");
+    });
+    if (selectedId !== undefined && selectedId !== null) {
+        select.value = String(selectedId);
+    }
+}
+
+function initActivities() {
+    const dialog = byId("activity-dialog");
+    const form = byId("activity-form");
+    populateActivityDestinations();
+
+    byId("add-activity-button").addEventListener("click", function () {
+        editingActivityId = null;
+        form.reset();
+        populateActivityDestinations();
+        byId("activity-dialog-title").textContent = "Add an activity";
+        dialog.showModal();
+    });
+    byId("cancel-activity-button").addEventListener("click", function () {
+        dialog.close();
+    });
+
+    form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const destinationId = byId("activity-destination").value;
+        const payload = {
+            title: byId("activity-title").value.trim(),
+            activity_date: byId("activity-date").value,
+            start_time: byId("activity-time").value || null,
+            description: byId("activity-description").value.trim(),
+            destination_id: destinationId ? Number(destinationId) : null
+        };
+
+        try {
+            if (editingActivityId === null) {
+                payload.trip_id = normalizeId(currentTrip.id);
+                await apiRequest("/activities", { method: "POST", body: payload });
+            } else {
+                await apiRequest("/activities/" + editingActivityId, {
+                    method: "PATCH",
+                    body: payload
+                });
+            }
+            activities = await apiRequest("/activities");
+            activities = Array.isArray(activities) ? activities : [];
+            dialog.close();
+            displayActivities();
+            showNotice("Activity saved.", false);
+        } catch (error) {
+            showActionError(error);
+        }
+    });
+}
+
+function displayActivities() {
+    const list = byId("itinerary-list");
+    const emptyState = byId("empty-itinerary");
+    if (!list || !emptyState) {
+        return;
+    }
+
+    list.replaceChildren();
+    const tripActivities = activities.filter(function (activity) {
+        return normalizeId(activity.trip_id) === normalizeId(currentTrip.id);
+    });
+    emptyState.hidden = tripActivities.length > 0;
+
+    tripActivities.forEach(function (activity) {
+        const card = document.createElement("article");
+        card.className = "activity-card";
+        const details = document.createElement("div");
+        addText(details, "h3", activity.title);
+        addText(details, "p", "Date: " + formatDate(activity.activity_date));
+        if (activity.start_time) {
+            addText(details, "p", "Time: " + String(activity.start_time).slice(0, 5));
+        }
+        const destination = destinations.find(function (item) {
+            return normalizeId(item.id) === normalizeId(activity.destination_id);
+        });
+        if (destination) {
+            addText(details, "p", "Destination: " + destination.name);
+        }
+        if (activity.description) {
+            addText(details, "p", activity.description);
+        }
+        card.appendChild(details);
+
+        const actions = document.createElement("div");
+        actions.className = "resource-actions";
+        actions.appendChild(makeButton("Edit", function () {
+            editingActivityId = activity.id;
+            byId("activity-title").value = activity.title;
+            byId("activity-date").value = formatDate(activity.activity_date);
+            byId("activity-time").value = activity.start_time
+                ? String(activity.start_time).slice(0, 5)
+                : "";
+            byId("activity-description").value = activity.description || "";
+            populateActivityDestinations(activity.destination_id);
+            byId("activity-dialog-title").textContent = "Edit activity";
+            byId("activity-dialog").showModal();
+        }));
+        actions.appendChild(makeButton("Delete", function () {
+            runAction(async function () {
+                if (!window.confirm("Delete this activity?")) {
+                    return;
+                }
+                await apiRequest("/activities/" + activity.id, { method: "DELETE" });
+                activities = activities.filter(function (item) {
+                    return normalizeId(item.id) !== normalizeId(activity.id);
+                });
+                displayActivities();
+            });
+        }));
+        card.appendChild(actions);
+        list.appendChild(card);
+    });
+}
+
+async function loadWeather(destination) {
+    const locationLabel = byId("weather-location");
+    const content = byId("weather-content");
+    content.replaceChildren();
+
+    try {
+        const weather = await apiRequest(
+            "/weather?destination=" + encodeURIComponent(destination)
+        );
+        locationLabel.textContent = weather.location.name + ", " + weather.location.country
+            + " · Updated " + weather.current.last_updated;
+
+        const conditionCard = document.createElement("article");
+        conditionCard.className = "weather-card weather-condition-card";
+        const icon = document.createElement("img");
+        icon.alt = weather.current.condition;
+        icon.src = String(weather.current.condition_icon).indexOf("//") === 0
+            ? "https:" + weather.current.condition_icon
+            : weather.current.condition_icon;
+        conditionCard.appendChild(icon);
+        addText(conditionCard, "h3", weather.current.condition);
+        addText(conditionCard, "p", weather.current.temperature_c + "°C · feels like "
+            + weather.current.feels_like_c + "°C");
+        content.appendChild(conditionCard);
+
+        const details = document.createElement("article");
+        details.className = "weather-card";
+        addText(details, "h3", "Conditions");
+        addText(details, "p", "Humidity: " + weather.current.humidity_percent + "%");
+        addText(details, "p", "Wind: " + weather.current.wind_kph + " km/h "
+            + weather.current.wind_direction);
+        addText(details, "p", "Precipitation: " + weather.current.precipitation_mm + " mm");
+        content.appendChild(details);
+    } catch (error) {
+        locationLabel.textContent = error.message || "Weather is currently unavailable.";
+    }
+}
+
+// Expenses
+
+async function initExpenses() {
+    await Promise.all([
+        loadTrips(),
+        apiRequest("/expenses").then(function (result) {
+            expenses = Array.isArray(result) ? result : [];
+        })
+    ]);
+
+    const tripSelect = byId("expense-trip");
+    const tripFilter = byId("expense-trip-filter");
+    fillSelect(tripSelect, trips, "Select a trip", function (trip) {
+        return trip.name;
+    });
+    fillSelect(tripFilter, trips, "All trips", function (trip) {
+        return trip.name;
+    });
+
+    const dialog = byId("expense-dialog");
+    const form = byId("expense-form");
+    byId("add-expense-button").addEventListener("click", function () {
+        if (trips.length === 0) {
+            showNotice("Create a trip before adding an expense.", true);
+            return;
+        }
+        editingExpenseId = null;
+        form.reset();
+        byId("expense-dialog-title").textContent = "Add an expense";
+        dialog.showModal();
+    });
+    byId("cancel-expense-button").addEventListener("click", function () {
+        dialog.close();
+    });
+    tripFilter.addEventListener("change", displayExpenses);
+
+    form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const amount = Number(byId("expense-amount").value);
+        if (amount <= 0 || !Number.isFinite(amount)) {
+            showNotice("Please enter an amount greater than zero.", true);
+            return;
+        }
+
+        const payload = {
+            trip_id: Number(tripSelect.value),
+            category: byId("expense-category").value,
+            amount: amount,
+            currency: byId("expense-currency").value,
+            expense_date: byId("expense-date").value,
+            description: byId("expense-title").value.trim() || null
+        };
+
+        try {
+            if (editingExpenseId === null) {
+                await apiRequest("/expenses", { method: "POST", body: payload });
+            } else {
+                await apiRequest("/expenses/" + editingExpenseId, {
+                    method: "PATCH",
+                    body: payload
+                });
+            }
+            expenses = await apiRequest("/expenses");
+            expenses = Array.isArray(expenses) ? expenses : [];
+            dialog.close();
+            form.reset();
+            displayExpenses();
+            showNotice("Expense saved.", false);
+        } catch (error) {
+            showActionError(error);
+        }
     });
 
     displayExpenses();
 }
 
 function displayExpenses() {
-    const expenseList = document.getElementById("expenses-list");
-    const emptyState = document.getElementById("expenses-empty-state");
-    const totalSpent = document.getElementById("total-spent");
-    const totalBudget = document.getElementById("total-budget");
-    const remainingBudget = document.getElementById("remaining-budget");
-    const tripFilter = document.getElementById("expense-trip-filter");
+    const list = byId("expenses-list");
+    const emptyState = byId("expenses-empty-state");
+    const selectedTrip = byId("expense-trip-filter").value;
+    list.replaceChildren();
 
-    if (!expenseList || !emptyState) {
-        return;
-    }
-
-    expenseList.innerHTML = "";
-
-    const selectedTrip = tripFilter.value;
     let total = 0;
-    let visibleCount = 0;
-
-    // Calculate expenses and display expense history
-    for (let i = 0; i < expenses.length; i++) {
-        const expense = expenses[i];
-
-        if (selectedTrip !== "" && expense.tripId !== Number(selectedTrip)) {
-            continue;
-        }
-
-        visibleCount++;
-        total += expense.amount;
-
-        const row = document.createElement("article");
-        row.className = "expense-card";
-
-        const title = document.createElement("h3");
-        title.textContent = expense.title;
-
-        const details = document.createElement("p");
-        details.textContent =
-            expense.category.charAt(0).toUpperCase() +
-            expense.category.slice(1) +
-            " · " + expense.date;
-
-        const amount = document.createElement("p");
-        amount.textContent = expense.amount.toFixed(2) + " " + expense.currency;
-
-        const trip = trips.find(function (item) {
-            return item.id === expense.tripId;
-        });
-
-        const tripName = document.createElement("p");
-        tripName.textContent = trip ? trip.name : "Trip unavailable";
-
-        const deleteButton = document.createElement("button");
-        deleteButton.type = "button";
-        deleteButton.textContent = "Delete expense";
-
-        deleteButton.addEventListener("click", function () {
-            expenses = expenses.filter(function (item) {
-                return item.id !== expense.id;
-            });
-
-            displayExpenses();
-        });
-
-        row.appendChild(title);
-        row.appendChild(details);
-        row.appendChild(amount);
-        row.appendChild(tripName);
-
-        if (expense.notes) {
-            const notes = document.createElement("p");
-            notes.textContent = expense.notes;
-            row.appendChild(notes);
-        }
-
-        row.appendChild(deleteButton);
-        expenseList.appendChild(row);
-    }
-
-    emptyState.hidden = visibleCount > 0;
-
-    // Display total spent
-    totalSpent.textContent = total.toFixed(2);
-
-    // Find the selected trip
-    const selectedTripData = trips.find(function (trip) {
-        return trip.id === Number(selectedTrip);
+    const visibleExpenses = expenses.filter(function (expense) {
+        return !selectedTrip || normalizeId(expense.trip_id) === normalizeId(selectedTrip);
     });
 
-    if (selectedTripData && selectedTripData.budget !== undefined) {
-        const budget = Number(selectedTripData.budget);
-        const remaining = budget - total;
+    visibleExpenses.forEach(function (expense) {
+        total += Number(expense.amount) || 0;
+        const row = document.createElement("article");
+        row.className = "expense-card";
+        addText(row, "h3", expense.description || expense.category);
+        addText(row, "p", String(expense.category) + " · " + formatDate(expense.expense_date));
+        addText(row, "p", formatMoney(expense.amount) + " " + (expense.currency || ""));
+        const trip = trips.find(function (item) {
+            return normalizeId(item.id) === normalizeId(expense.trip_id);
+        });
+        addText(row, "p", trip ? trip.name : "Trip unavailable");
 
-        totalBudget.textContent =
-            budget.toFixed(2) + " " + selectedTripData.currency;
+        const actions = document.createElement("div");
+        actions.className = "resource-actions";
+        actions.appendChild(makeButton("Edit", function () {
+            editingExpenseId = expense.id;
+            byId("expense-trip").value = expense.trip_id;
+            byId("expense-title").value = expense.description || "";
+            byId("expense-amount").value = expense.amount;
+            selectStoredValue(byId("expense-currency"), expense.currency || "BAM");
+            selectStoredValue(byId("expense-category"), expense.category);
+            byId("expense-date").value = formatDate(expense.expense_date);
+            byId("expense-dialog-title").textContent = "Edit expense";
+            byId("expense-dialog").showModal();
+        }));
+        actions.appendChild(makeButton("Delete", function () {
+            runAction(async function () {
+                if (!window.confirm("Delete this expense?")) {
+                    return;
+                }
+                await apiRequest("/expenses/" + expense.id, { method: "DELETE" });
+                expenses = expenses.filter(function (item) {
+                    return normalizeId(item.id) !== normalizeId(expense.id);
+                });
+                displayExpenses();
+            });
+        }));
+        row.appendChild(actions);
+        list.appendChild(row);
+    });
 
-        remainingBudget.textContent =
-            remaining.toFixed(2) + " " + selectedTripData.currency;
+    emptyState.hidden = visibleExpenses.length > 0;
+    byId("total-spent").textContent = formatMoney(total);
+
+    const selectedTripData = trips.find(function (trip) {
+        return normalizeId(trip.id) === normalizeId(selectedTrip);
+    });
+    if (selectedTripData) {
+        const budget = Number(selectedTripData.budget) || 0;
+        byId("total-budget").textContent = formatMoney(budget) + " " + selectedTripData.currency;
+        byId("remaining-budget").textContent =
+            formatMoney(budget - total) + " " + selectedTripData.currency;
     } else {
-        totalBudget.textContent = "Select one trip";
-        remainingBudget.textContent = "Select one trip";
+        byId("total-budget").textContent = "Select one trip";
+        byId("remaining-budget").textContent = "Select one trip";
     }
 }
 
-function initPackingList() {
-    const addButton = document.getElementById("add-packing-item-button");
-    const dialog = document.getElementById("packing-item-dialog");
-    const cancelButton = document.getElementById("cancel-packing-button");
-    const form = document.getElementById("packing-item-form");
-    const tripSelect = document.getElementById("packing-trip");
-    const tripFilter = document.getElementById("packing-trip-filter");
+// Packing items
 
-    // Fill the trip dropdowns
-    tripSelect.innerHTML = '<option value="">Select a trip</option>';
-    tripFilter.innerHTML = '<option value="">Select a trip</option>';
+async function initPackingList() {
+    await Promise.all([
+        loadTrips(),
+        apiRequest("/packing-items").then(function (result) {
+            packingItems = Array.isArray(result) ? result : [];
+        })
+    ]);
 
-    for (let i = 0; i < trips.length; i++) {
-        const option = document.createElement("option");
-        option.value = trips[i].id;
-        option.textContent = trips[i].name;
-        tripSelect.appendChild(option);
+    const tripSelect = byId("packing-trip");
+    const tripFilter = byId("packing-trip-filter");
+    fillSelect(tripSelect, trips, "Select a trip", function (trip) {
+        return trip.name;
+    });
+    fillSelect(tripFilter, trips, "All trips", function (trip) {
+        return trip.name;
+    });
 
-        const filterOption = document.createElement("option");
-        filterOption.value = trips[i].id;
-        filterOption.textContent = trips[i].name;
-        tripFilter.appendChild(filterOption);
-    }
-
-    // Open the form
-    addButton.addEventListener("click", function () {
+    const dialog = byId("packing-item-dialog");
+    const form = byId("packing-item-form");
+    byId("add-packing-item-button").addEventListener("click", function () {
         if (trips.length === 0) {
-            alert("Please create a trip before adding packing items.");
+            showNotice("Create a trip before adding packing items.", true);
             return;
         }
-
+        editingPackingItemId = null;
+        form.reset();
         if (tripFilter.value) {
             tripSelect.value = tripFilter.value;
         }
-
+        byId("packing-dialog-title").textContent = "Add packing item";
         dialog.showModal();
     });
-
-    // Close the form
-    cancelButton.addEventListener("click", function () {
+    byId("cancel-packing-button").addEventListener("click", function () {
         dialog.close();
     });
+    tripFilter.addEventListener("change", displayPackingItems);
 
-    // Save a new packing item
-    form.addEventListener("submit", function (event) {
+    form.addEventListener("submit", async function (event) {
         event.preventDefault();
-
-        const item = {
-            id: packingItems.length + 1,
-            tripId: Number(tripSelect.value),
-            name: document.getElementById("packing-item-name").value.trim(),
-            category: document.getElementById("packing-category").value,
-            quantity: Number(document.getElementById("packing-quantity").value),
-            notes: document.getElementById("packing-notes").value.trim(),
-            packed: false
+        const payload = {
+            trip_id: Number(tripSelect.value),
+            item_name: byId("packing-item-name").value.trim()
         };
 
-        packingItems.push(item);
-
-        form.reset();
-        document.getElementById("packing-quantity").value = 1;
-        dialog.close();
-
-        displayPackingItems();
-    });
-
-    // Filter items by trip
-    tripFilter.addEventListener("change", function () {
-        displayPackingItems();
+        try {
+            if (editingPackingItemId === null) {
+                await apiRequest("/packing-items", { method: "POST", body: payload });
+            } else {
+                await apiRequest("/packing-items/" + editingPackingItemId, {
+                    method: "PATCH",
+                    body: { item_name: payload.item_name }
+                });
+            }
+            packingItems = await apiRequest("/packing-items");
+            packingItems = Array.isArray(packingItems) ? packingItems : [];
+            dialog.close();
+            form.reset();
+            displayPackingItems();
+            showNotice("Packing item saved.", false);
+        } catch (error) {
+            showActionError(error);
+        }
     });
 
     displayPackingItems();
 }
 
 function displayPackingItems() {
-    const list = document.getElementById("packing-items-list");
-    const emptyState = document.getElementById("packing-empty-state");
-    const progressText = document.getElementById("packing-progress");
-    const progressBar = document.getElementById("packing-progress-bar");
-    const tripFilter = document.getElementById("packing-trip-filter");
+    const list = byId("packing-items-list");
+    const emptyState = byId("packing-empty-state");
+    const selectedTrip = byId("packing-trip-filter").value;
+    const visibleItems = packingItems.filter(function (item) {
+        return !selectedTrip || normalizeId(item.trip_id) === normalizeId(selectedTrip);
+    });
+    list.replaceChildren();
 
-    if (!list || !emptyState) {
+    let packedCount = 0;
+    visibleItems.forEach(function (item) {
+        const packed = item.is_packed === true || item.is_packed === 1 || item.is_packed === "1";
+        if (packed) {
+            packedCount++;
+        }
+        const row = document.createElement("article");
+        row.className = "packing-item-card";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = packed;
+        checkbox.id = "packed-item-" + item.id;
+        const label = document.createElement("label");
+        label.htmlFor = checkbox.id;
+        label.textContent = item.item_name;
+        if (packed) {
+            label.classList.add("is-packed");
+        }
+        checkbox.addEventListener("change", async function () {
+            const nextValue = checkbox.checked;
+            checkbox.disabled = true;
+            try {
+                await apiRequest("/packing-items/" + item.id, {
+                    method: "PATCH",
+                    body: { is_packed: nextValue }
+                });
+                item.is_packed = nextValue;
+                displayPackingItems();
+            } catch (error) {
+                checkbox.checked = packed;
+                showActionError(error);
+            } finally {
+                checkbox.disabled = false;
+            }
+        });
+
+        const trip = trips.find(function (candidate) {
+            return normalizeId(candidate.id) === normalizeId(item.trip_id);
+        });
+        row.appendChild(checkbox);
+        row.appendChild(label);
+        if (trip) {
+            addText(row, "p", trip.name);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "resource-actions";
+        actions.appendChild(makeButton("Edit", function () {
+            editingPackingItemId = item.id;
+            byId("packing-trip").value = item.trip_id;
+            byId("packing-item-name").value = item.item_name;
+            byId("packing-dialog-title").textContent = "Edit packing item";
+            byId("packing-item-dialog").showModal();
+        }));
+        actions.appendChild(makeButton("Delete", function () {
+            runAction(async function () {
+                if (!window.confirm("Delete this packing item?")) {
+                    return;
+                }
+                await apiRequest("/packing-items/" + item.id, { method: "DELETE" });
+                packingItems = packingItems.filter(function (candidate) {
+                    return normalizeId(candidate.id) !== normalizeId(item.id);
+                });
+                displayPackingItems();
+            });
+        }));
+        row.appendChild(actions);
+        list.appendChild(row);
+    });
+
+    emptyState.hidden = visibleItems.length > 0;
+    byId("packing-progress").textContent = packedCount + " of "
+        + visibleItems.length + " items packed";
+    byId("packing-progress-bar").value = visibleItems.length
+        ? (packedCount / visibleItems.length) * 100
+        : 0;
+}
+
+// Admin user management
+
+async function initAdmin() {
+    if (!isAdmin()) {
+        navigateTo("dashboard");
         return;
     }
 
-    list.innerHTML = "";
+    const results = await Promise.all([
+        loadAdminUsers(),
+        loadTrips(),
+        apiRequest("/activities")
+    ]);
+    const allActivities = Array.isArray(results[2]) ? results[2] : [];
+    byId("admin-user-count").textContent = users.length;
+    byId("admin-trip-count").textContent = trips.length;
+    byId("admin-activity-count").textContent = allActivities.length;
 
-    const selectedTrip = tripFilter.value;
-    let total = 0;
-    let packedCount = 0;
-
-    for (let i = 0; i < packingItems.length; i++) {
-        const item = packingItems[i];
-
-        if (selectedTrip === "" || item.tripId === Number(selectedTrip)) {
-            total++;
-
-            if (item.packed) {
-                packedCount++;
+    byId("user-search").addEventListener("input", displayAdminUsers);
+    byId("user-role-filter").addEventListener("change", displayAdminUsers);
+    byId("cancel-edit-user-button").addEventListener("click", function () {
+        byId("edit-user-dialog").close();
+    });
+    byId("edit-user-form").addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const userId = byId("edit-user-id").value;
+        const payload = {
+            name: byId("edit-user-name").value.trim(),
+            email: byId("edit-user-email").value.trim(),
+            role: byId("edit-user-role").value
+        };
+        try {
+            await apiRequest("/users/" + userId, { method: "PATCH", body: payload });
+            users = await apiRequest("/users");
+            if (normalizeId(currentUser.id) === normalizeId(userId)) {
+                currentUser.name = payload.name;
+                currentUser.email = payload.email;
+                currentUser.role = payload.role;
+                sessionStorage.setItem(USER_STORAGE_KEY, JSON.stringify(currentUser));
+                syncRoleNavigation();
             }
-
-            const row = document.createElement("article");
-            row.className = "packing-item-card";
-
-            const checkbox = document.createElement("input");
-            checkbox.type = "checkbox";
-            checkbox.checked = item.packed;
-            checkbox.id = "packed-item-" + item.id;
-
-            const label = document.createElement("label");
-            label.htmlFor = checkbox.id;
-            label.textContent = item.name + " (Quantity: " + item.quantity + ")";
-
-            if (item.packed) {
-                label.style.textDecoration = "line-through";
-            }
-
-            checkbox.addEventListener("change", function () {
-                item.packed = checkbox.checked;
-                displayPackingItems();
-            });
-
-            const category = document.createElement("p");
-            category.textContent = "Category: " + item.category;
-
-            row.appendChild(checkbox);
-            row.appendChild(label);
-            row.appendChild(category);
-
-            if (item.notes) {
-                const notes = document.createElement("p");
-                notes.textContent = item.notes;
-                row.appendChild(notes);
-            }
-
-            const deleteButton = document.createElement("button");
-            deleteButton.type = "button";
-            deleteButton.textContent = "Delete";
-
-            deleteButton.addEventListener("click", function () {
-                packingItems = packingItems.filter(function (packingItem) {
-                    return packingItem.id !== item.id;
-                });
-
-                displayPackingItems();
-            });
-
-            row.appendChild(deleteButton);
-            list.appendChild(row);
+            byId("edit-user-dialog").close();
+            byId("admin-user-count").textContent = users.length;
+            displayAdminUsers();
+            showNotice("User updated.", false);
+        } catch (error) {
+            showActionError(error);
         }
-    }
+    });
 
-    emptyState.hidden = total > 0;
-
-    progressText.textContent = packedCount + " of " + total + " items packed";
-
-    if (total > 0) {
-        progressBar.value = (packedCount / total) * 100;
-    } else {
-        progressBar.value = 0;
-    }
+    displayAdminUsers();
 }
 
+function displayAdminUsers() {
+    const list = byId("admin-users-list");
+    const emptyState = byId("admin-users-empty-state");
+    const searchTerm = byId("user-search").value.trim().toLowerCase();
+    const selectedRole = byId("user-role-filter").value;
+    const filteredUsers = users.filter(function (user) {
+        const matchesSearch = !searchTerm
+            || String(user.name).toLowerCase().indexOf(searchTerm) !== -1
+            || String(user.email).toLowerCase().indexOf(searchTerm) !== -1;
+        return matchesSearch && (!selectedRole || user.role === selectedRole);
+    });
 
+    list.replaceChildren();
+    emptyState.hidden = filteredUsers.length > 0;
+    filteredUsers.forEach(function (user) {
+        const row = document.createElement("tr");
+        addText(row, "td", user.name);
+        addText(row, "td", user.email);
+        addText(row, "td", user.role);
+        addText(row, "td", formatDate(user.created_at));
+        const actionsCell = document.createElement("td");
+        actionsCell.className = "resource-actions";
+        actionsCell.appendChild(makeButton("Edit", function () {
+            byId("edit-user-id").value = user.id;
+            byId("edit-user-name").value = user.name;
+            byId("edit-user-email").value = user.email;
+            byId("edit-user-role").value = user.role;
+            byId("edit-user-dialog").showModal();
+        }));
+        actionsCell.appendChild(makeButton("Delete", function () {
+            runAction(async function () {
+                if (!window.confirm("Delete the account for " + user.email + "?")) {
+                    return;
+                }
+                await apiRequest("/users/" + user.id, { method: "DELETE" });
+                users = users.filter(function (item) {
+                    return normalizeId(item.id) !== normalizeId(user.id);
+                });
+                byId("admin-user-count").textContent = users.length;
+                displayAdminUsers();
+            });
+        }));
+        row.appendChild(actionsCell);
+        list.appendChild(row);
+    });
+}
 
-// START THE APPLICATION
+// Restore the current SPA view. The JWT and user identity survive page refreshes
+// in this browser tab; authorization is still enforced by the API.
 
 const firstPage = location.hash.substring(1);
-
 if (firstPage) {
     loadView(firstPage);
 } else {
-    loadView("login");
+    navigateTo(accessToken ? "dashboard" : "login");
 }

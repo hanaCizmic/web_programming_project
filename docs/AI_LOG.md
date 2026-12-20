@@ -132,6 +132,42 @@ How AI was used: Copilot helped review the service methods, explain validation l
 What was kept, changed, or rejected: Reviewed the suggestions and applied relevant improvements to the existing service classes while keeping the established project structure and business rules. Checked that validation matched the actual database schema and tested the affected endpoints using the API testing file.  
 What was learned: How service classes handle business validation, why related database records must be checked before creating or updating data, and how reviewing edge cases can prevent invalid information from reaching the database.
 
+Session 15 — Testing JWT Authentication
+
+Tool: GitHub Copilot Chat  
+Task: Understand and test the JWT authentication functionality implemented in the TripMate REST API.  
+Main prompt: Asked Copilot for help identifying how to test the login endpoint, verify generated tokens, and check whether protected endpoints correctly require authentication.  
+How AI was used: Copilot helped identify the relevant endpoints and explain how to send HTTP requests with PowerShell. It also explained how to include a Bearer token in request headers and how to interpret the returned HTTP status codes.  
+What was kept, changed, or rejected: Used the suggested testing approach to verify successful login, access to protected endpoints, and responses when a valid token was missing. Adapted the test commands to match the actual login response structure.  
+What was learned: How to test JWT authentication, how Bearer tokens are used in HTTP requests, and how HTTP 401 responses indicate authentication problems.
+
+Session 16 — Testing Role-Based Authorization and Middleware
+
+Tool: GitHub Copilot Chat  
+Task: Test role-based authorization and verify the behavior of the middleware implemented in TripMate.  
+Main prompt: Asked Copilot for help identifying how to test administrator-only endpoints using a regular user account and how to verify the expected authorization responses.  
+How AI was used: Copilot helped identify the users endpoint as an administrator-only resource and explained how to test it using an authenticated regular user account. It also helped explain the difference between HTTP 401 and HTTP 403 responses.  
+What was kept, changed, or rejected: Used the suggested HTTP requests to test access restrictions. Also tested the frontend handling through the browser developer console to verify that unauthorized users receive an appropriate permission message.  
+What was learned: How role-based authorization works, why authentication and authorization are separate checks, and how to test access restrictions for different user roles.
+
+Session 17 — Verifying Application Logs and Error Handling
+
+Tool: GitHub Copilot Chat  
+Task: Inspect and test the request logging and error logging functionality.  
+Main prompt: Asked Copilot for help locating the application log files and identifying which requests and errors should be recorded during testing.  
+How AI was used: Copilot helped identify the `info.log` and `error.log` files and suggested commands for inspecting their latest entries using PowerShell. It also explained the meaning of the recorded events and HTTP status codes.  
+What was kept, changed, or rejected: Used the suggested commands to inspect both log files after sending different API requests. Checked that successful requests, authentication failures, and authorization failures were recorded with their corresponding status codes and additional request information.  
+What was learned: How application logging helps monitor API requests, how errors can be recorded separately from regular requests, and how logs can be used to identify problems during testing.
+
+Session 18 — Configuring and Testing the Weather API
+
+Tool: GitHub Copilot Chat  
+Task: Verify the external weather API integration and configure the required environment variable.  
+Main prompt: Asked Copilot for help understanding why the weather section displayed a configuration error even though the weather service had already been implemented.  
+How AI was used: Copilot helped identify that the backend required a WeatherAPI key through the `WEATHER_API_KEY` environment variable. It also explained how environment variables must be available in the terminal session running the backend.  
+What was kept, changed, or rejected: Used the existing WeatherAPI account and configured the key locally without placing it directly in the source code. Restarted the backend and checked the weather section again to confirm that weather information was displayed correctly.  
+What was learned: How environment variables are used for external API configuration, why API keys should not be hardcoded, and how to troubleshoot configuration problems when an external service is not working.
+
 Issue 1 — JavaScript Error Between Pages
 
 Tool: GitHUb Copilot Chat
@@ -203,6 +239,24 @@ What was wrong: The initial error handling needed clearer distinctions between d
 How it was noticed: While reviewing the weather service and testing the endpoint with different destination values, it became clear that different failure situations needed different HTTP status codes and error messages.  
 How it was fixed: Improved the service exception handling so that different failures return appropriate status codes, including 404 for an unknown location, 502 for provider or response errors, 503 for service unavailability, and 504 for timeouts. Tested the endpoint with valid, missing, empty, and invalid destination parameters.  
 What was learned: External API failures should be handled according to their cause. Clear error handling makes the API more predictable and helps the frontend understand what went wrong.
+
+Issue 8 — AI Agent Could Not Complete the Requested Backend Edit
+
+Tool: GitHub Copilot Chat  
+Task: Change the JWT token lifetime and update the related project documentation.  
+What was wrong: When asked to implement the change, Copilot inspected the relevant files but reported that it had a backend write-scope limitation and could not modify `AuthService.php`. It stopped after inspecting the files instead of completing the requested changes.  
+How it was noticed: The requested changes had not been applied, and the Git diff confirmed that no files had been modified.  
+How it was fixed: The change to `TOKEN_TTL_SECONDS` was made manually in `AuthService.php`, followed by a PHP syntax check and a login test to verify the new expiration value.  
+What was learned: AI coding tools can have limitations when modifying files, even when they can read and inspect them. Generated suggestions and inspection results should always be checked against the actual project files.
+
+Issue 9 — Weather API Configuration Was Missing
+
+Tool: GitHub Copilot Chat  
+Task: Troubleshoot the weather section after testing the external API integration.  
+What was wrong: The weather service had been implemented, but the local backend environment did not have the required `WEATHER_API_KEY` configured. The application therefore displayed a message that the weather service was not configured.  
+How it was noticed: While testing the weather section in the frontend, the configuration error appeared instead of the weather information.  
+How it was fixed: Checked the environment configuration, added the existing API key to the environment of the PowerShell session running the backend, and restarted the server. The weather information then loaded successfully.  
+What was learned: A correctly implemented service can still fail when its environment is not configured. Testing should include both the implementation itself and the configuration required to run it locally.
 
 Future entries:
 Add entries as AI assistanceis used.

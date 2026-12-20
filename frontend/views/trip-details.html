@@ -7,6 +7,7 @@
         </a>
         <a href="#expenses">Expenses</a>
         <a href="#packing-list">Packing list</a>
+        <a href="#admin" id="admin-nav" hidden>Administration</a>
         <button type="button" id="logout-button">Log out</button>
     </nav>
 </header>
@@ -53,6 +54,30 @@
                     <input type="date" id="edit-end-date" required>
                 </div>
 
+                <div class="form-field">
+                    <label for="edit-trip-budget">Budget</label>
+                    <input type="number" id="edit-trip-budget" min="0" step="0.01" required>
+                </div>
+
+                <div class="form-field">
+                    <label for="edit-trip-currency">Currency</label>
+                    <select id="edit-trip-currency" required>
+                        <option value="BAM">BAM</option>
+                        <option value="EUR">EUR</option>
+                        <option value="USD">USD</option>
+                    </select>
+                </div>
+
+                <div class="form-field">
+                    <label for="edit-trip-description">Description (optional)</label>
+                    <textarea id="edit-trip-description" rows="3" maxlength="1000"></textarea>
+                </div>
+
+                <div class="form-field admin-only" id="edit-trip-owner-field" hidden>
+                    <label for="edit-trip-owner">Trip owner</label>
+                    <select id="edit-trip-owner"></select>
+                </div>
+
                 <div class="dialog-actions">
                     <button type="button" id="cancel-edit-trip">Cancel</button>
                     <button type="submit" class="primary-button">Save changes</button>
@@ -64,11 +89,25 @@
 
     <section class="weather-section" aria-labelledby="weather-heading">
         <h2 id="weather-heading">Destination weather</h2>
-        <p id="weather-location">
-            Weather information will appear here when connected to a weather API.
-        </p>
+        <p id="weather-location" aria-live="polite">Loading current conditions…</p>
         <div id="weather-content">
-            <!-- Weather information will be rendered here -->
+        </div>
+    </section>
+
+    <section class="destinations-section" aria-labelledby="destinations-heading">
+        <div class="section-heading">
+            <div>
+                <h2 id="destinations-heading">Destinations</h2>
+                <p>Places included in this trip.</p>
+            </div>
+            <button type="button" id="add-destination-button" class="primary-button">
+                + Add destination
+            </button>
+        </div>
+        <div id="destinations-list"></div>
+        <div id="empty-destinations">
+            <h3>No destinations added</h3>
+            <p>Add destinations to organize your trip stops.</p>
         </div>
     </section>
 
@@ -121,28 +160,24 @@
 
             <div class="form-field">
                 <label for="activity-time">Time (optional)</label>
-                <input type="time" id="activity-time" name="activity_time">
+                <input type="time" id="activity-time" name="start_time">
             </div>
 
             <div class="form-field">
-                <label for="activity-location">Location (optional)</label>
-                <input
-                    type="text"
-                    id="activity-location"
-                    name="location"
-                    maxlength="200"
-                    placeholder="Where will it happen?"
-                >
+                <label for="activity-destination">Destination (optional)</label>
+                <select id="activity-destination" name="destination_id">
+                    <option value="">No specific destination</option>
+                </select>
             </div>
 
             <div class="form-field">
-                <label for="activity-notes">Notes (optional)</label>
+                <label for="activity-description">Description (optional)</label>
                 <textarea
-                    id="activity-notes"
-                    name="notes"
+                    id="activity-description"
+                    name="description"
                     rows="3"
                     maxlength="1000"
-                    placeholder="Anything you need to remember?"
+                    placeholder="Details about this activity"
                 ></textarea>
             </div>
 
@@ -153,6 +188,24 @@
                 <button type="submit" class="primary-button">
                     Save activity
                 </button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="destination-dialog" aria-labelledby="destination-dialog-title">
+        <form id="destination-form">
+            <h2 id="destination-dialog-title">Add a destination</h2>
+            <div class="form-field">
+                <label for="destination-name">Destination name</label>
+                <input type="text" id="destination-name" maxlength="150" required>
+            </div>
+            <div class="form-field">
+                <label for="destination-country">Country (optional)</label>
+                <input type="text" id="destination-country" maxlength="100">
+            </div>
+            <div class="dialog-actions">
+                <button type="button" id="cancel-destination-button">Cancel</button>
+                <button type="submit" class="primary-button">Save destination</button>
             </div>
         </form>
     </dialog>

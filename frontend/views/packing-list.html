@@ -5,6 +5,7 @@
         <a href="#dashboard">My trips</a>
         <a href="#expenses">Expenses</a>
         <a href="#packing-list" aria-current="page">Packing list</a>
+        <a href="#admin" id="admin-nav" hidden>Administration</a>
         <button type="button" id="logout-button">Log out</button>
     </nav>
 </header>
@@ -25,7 +26,7 @@
     <section class="packing-trip-section">
         <label for="packing-trip-filter">Choose a trip</label>
         <select id="packing-trip-filter" name="trip_id">
-            <option value="">Select a trip</option>
+            <option value="">All trips</option>
             <!-- Trip options will be populated here -->
         </select>
     </section>
@@ -73,42 +74,6 @@
                     maxlength="150"
                     required
                 >
-            </div>
-
-            <div class="form-field">
-                <label for="packing-category">Category</label>
-                <select id="packing-category" name="category" required>
-                    <option value="">Select category</option>
-                    <option value="documents">Documents</option>
-                    <option value="clothing">Clothing</option>
-                    <option value="toiletries">Toiletries</option>
-                    <option value="electronics">Electronics</option>
-                    <option value="medication">Personal essentials</option>
-                    <option value="other">Other</option>
-                </select>
-            </div>
-
-            <div class="form-field">
-                <label for="packing-quantity">Quantity</label>
-                <input
-                    type="number"
-                    id="packing-quantity"
-                    name="quantity"
-                    min="1"
-                    value="1"
-                    required
-                >
-            </div>
-
-            <div class="form-field">
-                <label for="packing-notes">Notes (optional)</label>
-                <textarea
-                    id="packing-notes"
-                    name="notes"
-                    rows="3"
-                    maxlength="1000"
-                    placeholder="Any details to remember?"
-                ></textarea>
             </div>
 
             <div class="dialog-actions">

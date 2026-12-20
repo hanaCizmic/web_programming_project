@@ -3,6 +3,8 @@
 
     <nav aria-label="Admin navigation">
         <a href="#dashboard">My trips</a>
+        <a href="#expenses">Expenses</a>
+        <a href="#packing-list">Packing list</a>
         <a href="#admin" aria-current="page">Administration</a>
         <button type="button" id="logout-button">Log out</button>
     </nav>
@@ -13,7 +15,7 @@
         <div>
             <p class="eyebrow">TRIPMATE MANAGEMENT</p>
             <h1>Admin dashboard</h1>
-            <p>Manage user accounts and oversee the platform.</p>
+            <p>Manage user accounts and oversee platform activity.</p>
         </div>
     </section>
 
@@ -55,7 +57,7 @@
         </div>
 
         <div id="admin-users-empty-state">
-            <p>User information will appear here when connected to the backend.</p>
+            <p>No user accounts found.</p>
         </div>
 
         <div class="admin-table-wrapper">
@@ -89,7 +91,7 @@
                     type="text"
                     id="edit-user-name"
                     name="name"
-                    maxlength="150"
+                    maxlength="100"
                     required
                 >
             </div>
@@ -100,6 +102,7 @@
                     type="email"
                     id="edit-user-email"
                     name="email"
+                    maxlength="150"
                     required
                 >
             </div>
