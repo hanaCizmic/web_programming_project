@@ -16,8 +16,9 @@ class ActivityService extends BaseService
         $this->destinationDao = new DestinationDao();
     }
 
-    protected function validatePayload($payload, $creating, $existing = null)
+    protected function validatePayload($payload, $creating, $existing = null, $actor = null)
     {
+        $actor = $this->validatedActor($actor);
         $payload = $this->assertFields(
             $payload,
             ['trip_id', 'destination_id', 'title', 'description', 'activity_date', 'start_time'],
@@ -49,12 +50,19 @@ class ActivityService extends BaseService
         }
 
         $effective = array_merge($existing === null ? [] : $existing, $payload);
-        if (isset($effective['trip_id']) && $this->tripDao->get_by_id($effective['trip_id']) === null) {
-            throw new InvalidArgumentException('trip_id does not identify an existing trip.');
+        if (isset($effective['trip_id'])) {
+            $this->assertTripAccessible($this->tripDao, $effective['trip_id'], $actor);
         }
         if (isset($effective['destination_id'])) {
-            $destination = $this->destinationDao->get_by_id($effective['destination_id']);
+            $destination = $this->isAdmin($actor)
+                ? $this->destinationDao->get_by_id($effective['destination_id'])
+                : $this->destinationDao->get_by_id_for_user($effective['destination_id'], $actor['id']);
             if ($destination === null) {
+                if (!$this->isAdmin($actor)
+                    && $this->destinationDao->get_by_id($effective['destination_id']) !== null
+                ) {
+                    throw new ResourceNotFoundException();
+                }
                 throw new InvalidArgumentException('destination_id does not identify an existing destination.');
             }
             if ((int) $destination['trip_id'] !== (int) $effective['trip_id']) {

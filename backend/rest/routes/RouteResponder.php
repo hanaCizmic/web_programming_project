@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../../vendor/autoload.php';
+require_once __DIR__ . '/../services/ResourceNotFoundException.php';
 
 class RouteResponder
 {
@@ -23,16 +24,25 @@ class RouteResponder
         return $data;
     }
 
+    public static function currentUser()
+    {
+        $user = Flight::get('auth.user');
+        if (!is_array($user)) {
+            throw new RuntimeException('Authenticated user context is unavailable.');
+        }
+
+        return $user;
+    }
+
     public static function run(callable $action)
     {
         try {
             $result = $action();
             Flight::json($result['body'], $result['status']);
+        } catch (ResourceNotFoundException $exception) {
+            Flight::json(['error' => $exception->getMessage()], 404);
         } catch (InvalidArgumentException $exception) {
             Flight::json(['error' => $exception->getMessage()], 400);
-        } catch (Throwable $exception) {
-            error_log('TripMate REST API error: ' . $exception);
-            Flight::json(['error' => 'Internal server error.'], 500);
         }
     }
 

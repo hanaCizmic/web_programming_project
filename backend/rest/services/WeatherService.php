@@ -1,10 +1,17 @@
 <?php
 require_once __DIR__ . '/../../config/config.php';
 require_once __DIR__ . '/WeatherServiceException.php';
+require_once __DIR__ . '/../middleware/AppLogger.php';
 
 class WeatherService
 {
     private $baseUrl = 'https://api.weatherapi.com/v1/current.json';
+    private $logger;
+
+    public function __construct()
+    {
+        $this->logger = new AppLogger();
+    }
 
     public function getCurrentWeather($destination)
     {
@@ -19,12 +26,12 @@ class WeatherService
 
         $apiKey = Config::WEATHER_API_KEY();
         if (!is_string($apiKey) || trim($apiKey) === '') {
-            error_log('WeatherAPI is not configured: API key is missing or empty.');
+            $this->logFailure('configuration_missing');
             throw new WeatherServiceException('Weather service is not configured.', 503);
         }
 
         if (!function_exists('curl_init')) {
-            error_log('WeatherAPI is unavailable: PHP cURL extension is not loaded.');
+            $this->logFailure('curl_unavailable');
             throw new WeatherServiceException('Weather service is unavailable.', 503);
         }
 
@@ -36,7 +43,7 @@ class WeatherService
 
         $curl = curl_init($url);
         if ($curl === false) {
-            error_log('WeatherAPI request failed: could not initialize cURL.');
+            $this->logFailure('curl_initialization_failed');
             throw new WeatherServiceException('Weather service is unavailable.', 502);
         }
 
@@ -48,13 +55,19 @@ class WeatherService
             CURLOPT_USERAGENT => 'TripMate/1.0'
         ]);
 
+        $this->logger->info('external_api_request', [
+            'provider' => 'weatherapi',
+            'method' => 'GET'
+        ]);
         $responseBody = curl_exec($curl);
         $curlErrorNumber = curl_errno($curl);
         $httpStatus = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
         curl_close($curl);
 
         if ($responseBody === false) {
-            error_log('WeatherAPI request failed: cURL error ' . $curlErrorNumber . '.');
+            $this->logFailure(
+                $curlErrorNumber === CURLE_OPERATION_TIMEDOUT ? 'timeout' : 'connection_failed'
+            );
             if ($curlErrorNumber === CURLE_OPERATION_TIMEDOUT) {
                 throw new WeatherServiceException('The weather provider timed out. Please try again later.', 504);
             }
@@ -64,10 +77,7 @@ class WeatherService
 
         $response = json_decode($responseBody, true);
         if (json_last_error() !== JSON_ERROR_NONE || !is_array($response)) {
-            error_log(
-                'WeatherAPI returned invalid JSON (HTTP status ' . $httpStatus
-                . ', JSON error ' . json_last_error() . ': ' . json_last_error_msg() . ').'
-            );
+            $this->logFailure('invalid_json', $httpStatus);
             if ($httpStatus === 429 || $httpStatus >= 500) {
                 throw new WeatherServiceException('The weather provider is temporarily unavailable.', 503);
             }
@@ -80,10 +90,14 @@ class WeatherService
         }
 
         if (!$this->hasValidWeatherData($response)) {
-            error_log('WeatherAPI returned incomplete weather data (HTTP status ' . $httpStatus . ').');
+            $this->logFailure('incomplete_response', $httpStatus);
             throw new WeatherServiceException('The weather provider returned incomplete weather data.', 502);
         }
 
+        $this->logger->info('external_api_response', [
+            'provider' => 'weatherapi',
+            'provider_http_status' => $httpStatus
+        ]);
         return [
             'location' => [
                 'name' => $response['location']['name'],
@@ -151,10 +165,7 @@ class WeatherService
     private function providerException($httpStatus, array $response)
     {
         $providerCode = isset($response['error']['code']) ? (int) $response['error']['code'] : 0;
-        error_log(
-            'WeatherAPI request failed (HTTP status ' . $httpStatus
-            . ', provider error code ' . $providerCode . ').'
-        );
+        $this->logFailure('provider_error_' . $providerCode, $httpStatus);
 
         if ($providerCode === 1006) {
             return new WeatherServiceException('No weather location matched the requested destination.', 404);
@@ -170,5 +181,17 @@ class WeatherService
         }
 
         return new WeatherServiceException('The weather provider could not process the request.', 502);
+    }
+
+    private function logFailure($failureType, $httpStatus = null)
+    {
+        $context = [
+            'provider' => 'weatherapi',
+            'failure_type' => $failureType
+        ];
+        if ($httpStatus !== null) {
+            $context['provider_http_status'] = (int) $httpStatus;
+        }
+        $this->logger->error('external_api_failure', $context);
     }
 }

@@ -11,6 +11,8 @@ class Config
     /**
      * Environment variables (set on the server) win over the default values above.
      */
+    public static function JWT_SECRET() { return self::get_env('JWT_SECRET', ''); }
+
     public static function get_env($name, $default)
     {
         $value = getenv($name);

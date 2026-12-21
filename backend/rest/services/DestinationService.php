@@ -13,8 +13,9 @@ class DestinationService extends BaseService
         $this->tripDao = new TripDao();
     }
 
-    protected function validatePayload($payload, $creating, $existing = null)
+    protected function validatePayload($payload, $creating, $existing = null, $actor = null)
     {
+        $actor = $this->validatedActor($actor);
         $payload = $this->assertFields($payload, ['trip_id', 'name', 'country'], ['trip_id', 'name'], $creating);
 
         if (array_key_exists('trip_id', $payload)) {
@@ -28,8 +29,8 @@ class DestinationService extends BaseService
         }
 
         $effective = array_merge($existing === null ? [] : $existing, $payload);
-        if (isset($effective['trip_id']) && $this->tripDao->get_by_id($effective['trip_id']) === null) {
-            throw new InvalidArgumentException('trip_id does not identify an existing trip.');
+        if (isset($effective['trip_id'])) {
+            $this->assertTripAccessible($this->tripDao, $effective['trip_id'], $actor);
         }
 
         return $payload;

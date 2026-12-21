@@ -5,6 +5,7 @@
         <a href="#dashboard">My trips</a>
         <a href="#expenses" aria-current="page">Expenses</a>
         <a href="#packing-list">Packing list</a>
+        <a href="#admin" id="admin-nav" hidden>Administration</a>
         <button type="button" id="logout-button">Log out</button>
     </nav>
 </header>
@@ -75,14 +76,13 @@
             </div>
 
             <div class="form-field">
-                <label for="expense-title">Expense name</label>
+                <label for="expense-title">Description</label>
                 <input
                     type="text"
                     id="expense-title"
-                    name="title"
+                    name="description"
                     placeholder="e.g. Train ticket"
-                    maxlength="150"
-                    required
+                    maxlength="255"
                 >
             </div>
 
@@ -124,16 +124,6 @@
             <div class="form-field">
                 <label for="expense-date">Date</label>
                 <input type="date" id="expense-date" name="expense_date" required>
-            </div>
-
-            <div class="form-field">
-                <label for="expense-notes">Notes (optional)</label>
-                <textarea
-                    id="expense-notes"
-                    name="notes"
-                    rows="3"
-                    maxlength="1000"
-                ></textarea>
             </div>
 
             <div class="dialog-actions">

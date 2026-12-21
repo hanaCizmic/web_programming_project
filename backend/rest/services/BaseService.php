@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/ResourceNotFoundException.php';
 
 abstract class BaseService
 {
@@ -9,45 +10,105 @@ abstract class BaseService
         $this->dao = $dao;
     }
 
-    public function getAll()
+    public function getAll($actor)
     {
-        return array_map([$this, 'formatRecord'], $this->dao->get_all());
+        $actor = $this->validatedActor($actor);
+        $records = $this->isAdmin($actor)
+            ? $this->dao->get_all()
+            : $this->dao->get_all_for_user($actor['id']);
+        return array_map([$this, 'formatRecord'], $records);
     }
 
-    public function getById($id)
+    public function getById($id, $actor)
     {
-        $record = $this->dao->get_by_id($this->positiveInteger($id, 'id'));
+        $actor = $this->validatedActor($actor);
+        $id = $this->positiveInteger($id, 'id');
+        $record = $this->isAdmin($actor)
+            ? $this->dao->get_by_id($id)
+            : $this->dao->get_by_id_for_user($id, $actor['id']);
         return $record === null ? null : $this->formatRecord($record);
     }
 
-    public function create($payload)
+    public function create($payload, $actor)
     {
-        $created = $this->dao->add($this->validatePayload($payload, true));
-        $record = $this->dao->get_by_id($created['id']);
+        $actor = $this->validatedActor($actor);
+        $values = $this->validatePayload($payload, true, null, $actor);
+        $created = $this->isAdmin($actor)
+            ? $this->dao->add($values)
+            : $this->dao->add_for_user($values, $actor['id']);
+        if ($created === null) {
+            throw new ResourceNotFoundException();
+        }
+
+        $record = $this->getRecordForActor($created['id'], $actor);
         return $this->formatRecord($record === null ? $created : $record);
     }
 
-    public function update($id, $payload)
+    public function update($id, $payload, $actor)
     {
+        $actor = $this->validatedActor($actor);
         $id = $this->positiveInteger($id, 'id');
-        $existing = $this->dao->get_by_id($id);
+        $existing = $this->getRecordForActor($id, $actor);
         if ($existing === null) {
             return null;
         }
 
-        $values = $this->validatePayload($payload, false, $existing);
-        $this->dao->update($values, $id);
-        $record = $this->dao->get_by_id($id);
+        $values = $this->validatePayload($payload, false, $existing, $actor);
+        if ($this->isAdmin($actor)) {
+            $this->dao->update($values, $id);
+        } else {
+            $this->dao->update_for_user($values, $id, $actor['id']);
+        }
+        $record = $this->getRecordForActor($id, $actor);
         return $record === null ? null : $this->formatRecord($record);
     }
 
-    public function delete($id)
+    public function delete($id, $actor)
     {
+        $actor = $this->validatedActor($actor);
         $id = $this->positiveInteger($id, 'id');
-        return $this->dao->delete($id) > 0;
+        return $this->isAdmin($actor)
+            ? $this->dao->delete($id) > 0
+            : $this->dao->delete_for_user($id, $actor['id']) > 0;
     }
 
-    abstract protected function validatePayload($payload, $creating, $existing = null);
+    abstract protected function validatePayload($payload, $creating, $existing = null, $actor = null);
+
+    protected function validatedActor($actor)
+    {
+        if (!is_array($actor)
+            || !isset($actor['id'], $actor['role'])
+            || !in_array($actor['role'], ['user', 'admin'], true)
+        ) {
+            throw new InvalidArgumentException('An authenticated user is required.');
+        }
+
+        $actor['id'] = $this->positiveInteger($actor['id'], 'user id');
+        return $actor;
+    }
+
+    protected function isAdmin(array $actor)
+    {
+        return $actor['role'] === 'admin';
+    }
+
+    protected function assertTripAccessible($tripDao, $tripId, array $actor)
+    {
+        $trip = $tripDao->get_by_id($tripId);
+        if ($trip === null) {
+            throw new InvalidArgumentException('trip_id does not identify an existing trip.');
+        }
+        if (!$this->isAdmin($actor) && (int) $trip['user_id'] !== (int) $actor['id']) {
+            throw new ResourceNotFoundException();
+        }
+    }
+
+    private function getRecordForActor($id, array $actor)
+    {
+        return $this->isAdmin($actor)
+            ? $this->dao->get_by_id($id)
+            : $this->dao->get_by_id_for_user($id, $actor['id']);
+    }
 
     protected function formatRecord(array $record)
     {

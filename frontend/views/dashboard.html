@@ -5,6 +5,7 @@
         <a href="#dashboard" id="dashboard-nav">My trips</a>
         <a href="#expenses" id="expenses-nav">Expenses</a>
         <a href="#packing-list" id="packing-nav">Packing list</a>
+        <a href="#admin" id="admin-nav" hidden>Administration</a>
         <button type="button" id="logout-button">Log out</button>
     </nav>
 </header>
@@ -52,6 +53,13 @@
                     maxlength="100"
                     required
                 >
+            </div>
+
+            <div class="form-field admin-only" id="trip-owner-field" hidden>
+                <label for="trip-owner">Trip owner</label>
+                <select id="trip-owner" name="user_id">
+                    <option value="">Select a user</option>
+                </select>
             </div>
 
             <div class="form-field">
